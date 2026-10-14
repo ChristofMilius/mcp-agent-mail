@@ -6,6 +6,10 @@ from pathlib import Path
 import pytest
 
 # Fake secrets for every test — never hits os.environ; no .env file needed.
+# SECRET_BACKEND is pinned to `env` so a developer's own .env cannot leak in:
+# with SECRET_BACKEND=keepassxc, the provider would resolve straight from a live
+# vault and the delenv-based "missing secret" tests would silently stop detecting
+# a missing secret (they would pass while asserting nothing).
 _ENV_OVERRIDES = {
     "EMAIL_ADDRESS": "agent@example.com",
     "OWNER_EMAIL": "owner@example.com",
@@ -14,6 +18,7 @@ _ENV_OVERRIDES = {
     "GPG_PASSPHRASE": "fake-passphrase",
     "IMAP_HOST": "imap.gmail.com",
     "SMTP_HOST": "smtp.gmail.com",
+    "SECRET_BACKEND": "env",
 }
 
 
