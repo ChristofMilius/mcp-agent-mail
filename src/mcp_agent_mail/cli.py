@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 
@@ -95,6 +96,41 @@ def _identity_report(cfg, contacts) -> tuple[list[str], bool]:
     return lines, ok
 
 
+def _backend_report(cfg) -> tuple[list[str], bool]:
+    """
+    Build the secret-backend diagnostics block.
+
+    For the keepassxc backend it reports the binary, database, and key file
+    as paths + booleans. It also surfaces any recorded provider failure
+    reasons. Never prints a secret value. Returns (lines, healthy).
+    """
+    lines: list[str] = []
+    ok = True
+
+    if cfg.secret_backend == "keepassxc":
+        cli = os.getenv("KEEPASSXC_CLI", "").strip() or shutil.which("keepassxc-cli")
+        lines.append(f"    [{'ok' if cli else '!!'}] keepassxc-cli: {cli or 'NOT FOUND'}")
+        ok = ok and bool(cli)
+
+        db = os.getenv("KEEPASSXC_DB", "").strip()
+        db_ok = bool(db) and os.path.isfile(db)
+        lines.append(f"    [{'ok' if db_ok else '!!'}] KEEPASSXC_DB: {db or '(unset)'}")
+        ok = ok and db_ok
+
+        keyfile = os.getenv("KEEPASSXC_KEYFILE", "").strip()
+        kf_ok = bool(keyfile) and os.path.isfile(keyfile)
+        lines.append(
+            f"    [{'ok' if kf_ok else '!!'}] KEEPASSXC_KEYFILE: {keyfile or '(unset)'}"
+        )
+        ok = ok and kf_ok
+
+    for name, reason in cfg.secret_provider_errors().items():
+        lines.append(f"    [!!] {name}: {reason}")
+        ok = False
+
+    return lines, ok
+
+
 def _cmd_setup(args) -> int:
     from mcp_agent_mail.config import Config, ConfigError
     from mcp_agent_mail.contacts import ContactBook
@@ -114,6 +150,9 @@ def _cmd_setup(args) -> int:
         return 1
 
     print(f"  backend  : {cfg.secret_backend}")
+    backend_lines, backend_ok = _backend_report(cfg)
+    for line in backend_lines:
+        print(line)
     print("\n  Secret status (values never shown):")
     for line in cfg.secret_status():
         print(f"    {line}")
@@ -146,13 +185,14 @@ def _cmd_setup(args) -> int:
     print(
         "\nNext steps:\n"
         "  1. Put required values in .env (see .env.example).\n"
-        "  2. Store the GPG passphrase in your credential manager (M2 backends)\n"
-        "     or set SECRET_BACKEND=env for local development.\n"
+        "  2. Choose a secret backend: SECRET_BACKEND=env for local\n"
+        "     development, or SECRET_BACKEND=keepassxc with a dedicated\n"
+        "     key-file-only vault (see the README setup section).\n"
         "  3. Provision the identity entries (owner contact + agent entry)\n"
         "     before serving — identity is a setup step, not a model action.\n"
         "  4. Run `mcp-agent-mail doctor` to verify, then `mcp-agent-mail` to serve."
     )
-    return 0 if ok else 1
+    return 0 if (ok and backend_ok) else 1
 
 
 def _cmd_doctor(args) -> int:
@@ -184,6 +224,13 @@ def _cmd_doctor(args) -> int:
     print(f"  archive  : {cfg.archive_path}")
     print(f"  logs     : {cfg.logs_dir}")
     print(f"  pubkeys  : {cfg.pubkey_export_dir}")
+
+    backend_lines, backend_ok = _backend_report(cfg)
+    if backend_lines:
+        print("\n  Secret backend:")
+        for line in backend_lines:
+            print(line)
+        ok = ok and backend_ok
 
     print("\n  Secret status:")
     for line in cfg.secret_status():

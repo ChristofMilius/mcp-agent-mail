@@ -77,6 +77,8 @@ repeating and re-mangling noise it was never going to use.
 - GnuPG — **Gpg4win** on Windows, `gnupg2` on Linux/macOS
 - An email account with IMAP/SMTP app-password access (Gmail: enable 2FA,
   create an app password)
+- *(optional)* [KeePassXC](https://keepassxc.org/) — for the `keepassxc`
+  secret backend (production)
 
 ## Install
 
@@ -105,10 +107,12 @@ uv sync
    `GPG_KEY_ID` (the agent key's full 40-char fingerprint),
    `GPG_PASSPHRASE`.
 
-   > The `env` backend stores secrets in plaintext on disk. For production
-   > use, follow `docs/SECURITY.md` and plan to move to a credential-store
-   > backend (M2 roadmap: Windows Credential Manager / KeePassXC /
-   > gpg-agent pinentry).
+   > Two backends are implemented. The default `env` backend stores secrets
+   > in plaintext on disk — fine for development on a machine whose disk you
+   > trust. For production, use `SECRET_BACKEND=keepassxc` (see
+   > *Secret backends* below), which keeps the secrets in a dedicated,
+   > key-file-only KeePassXC database and leaves `.env` holding only
+   > non-secret paths and identity values.
 
 3. Sanity check:
 
@@ -120,6 +124,50 @@ uv sync
 
 4. Provision the identity entries (see below). `doctor` shows a
    `[!!]` line and the server refuses to start until they exist.
+
+### Secret backends
+
+The two secrets (`EMAIL_PASSWORD`, `GPG_PASSPHRASE`) are resolved through
+the provider named by `SECRET_BACKEND`. `GPG_KEY_ID` is a public fingerprint
+and always comes from `.env`, never from a secret store.
+
+- **`env` (default)** — reads `EMAIL_PASSWORD` / `GPG_PASSPHRASE` from the
+  process environment / `.env`. Plaintext on disk; development only.
+- **`keepassxc`** — reads them from a dedicated KeePassXC database via
+  `keepassxc-cli`, unlocked non-interactively by a **key file** (no master
+  password is stored anywhere).
+
+#### Setting up the `keepassxc` backend
+
+1. In KeePassXC, create the database with **no password and a key file**:
+   *New Database* → uncheck **Password** → check **Key file** → Create.
+   Keep the `.kdbx` and the `.keyx` **outside this repo** (e.g. a
+   `<vault-dir>` on any local drive).
+2. Add one entry per secret, with the secret in the entry's **password
+   field** — e.g. entries `gpg-passphrase` and `mail-app-password`.
+3. Confirm the CLI reads them with no prompt:
+
+   ```powershell
+   keepassxc-cli show -q -a password -k <vault-dir>/mail-agent.keyx `
+     --no-password <vault-dir>/mail-agent.kdbx gpg-passphrase
+   ```
+
+4. In `.env`, set the backend and mappings, and **blank out**
+   `EMAIL_PASSWORD` / `GPG_PASSPHRASE` so no plaintext copy lingers:
+
+   ```ini
+   SECRET_BACKEND=keepassxc
+   KEEPASSXC_DB=<vault-dir>/mail-agent.kdbx
+   KEEPASSXC_KEYFILE=<vault-dir>/mail-agent.keyx
+   KEEPASSXC_ENTRY_GPG_PASSPHRASE=gpg-passphrase
+   KEEPASSXC_ENTRY_EMAIL_PASSWORD=mail-app-password
+   ```
+
+`mcp-agent-mail doctor` reports the binary, database, and key-file state and
+whether each secret resolves — booleans and paths only, never values.
+
+> **Back up the key file.** With a key-file-only database it is the single
+> point of failure: lose it and neither you nor the agent can open that vault.
 
 ### Identity & setup
 
@@ -300,7 +348,8 @@ uv run ruff check .
 uv run pytest -q
 ```
 
-127 tests cover: secret handling, fail-fast config, identity immutability,
+187 tests cover: secret handling (env + KeePassXC backends), fail-fast config,
+identity immutability,
 fingerprint/key-block validation, contact provenance, archive dedup/search,
 the outbound encryption gate, and the full tool surface. No `.env` or real
 account is needed — tests seed fake secrets and mock the transports.
@@ -311,10 +360,16 @@ account is needed — tests seed fake secrets and mock the transports.
 |---|---|---|
 | `EMAIL_ADDRESS` | — *(required)* | Agent account identity / IMAP+SMTP login |
 | `OWNER_EMAIL` | — *(required)* | Owner (human) identity entry holder |
-| `EMAIL_PASSWORD` | — *(required)* | IMAP/SMTP app password |
+| `EMAIL_PASSWORD` | — *(env backend)* | IMAP/SMTP app password |
 | `GPG_KEY_ID` | — *(required)* | Agent key fingerprint (40 hex) |
-| `GPG_PASSPHRASE` | — *(required)* | Agent key passphrase |
-| `SECRET_BACKEND` | `env` | Secret resolution backend (M2: more) |
+| `GPG_PASSPHRASE` | — *(env backend)* | Agent key passphrase |
+| `SECRET_BACKEND` | `env` | Secret backend: `env` or `keepassxc` |
+| `KEEPASSXC_DB` | — *(keepassxc)* | Absolute path to the `.kdbx` |
+| `KEEPASSXC_KEYFILE` | — *(keepassxc)* | Absolute path to the key file |
+| `KEEPASSXC_ENTRY_GPG_PASSPHRASE` | — *(keepassxc)* | Vault entry for the GPG passphrase |
+| `KEEPASSXC_ENTRY_EMAIL_PASSWORD` | — *(keepassxc)* | Vault entry for the app password |
+| `KEEPASSXC_CLI` | `keepassxc-cli` on PATH | Binary override |
+| `KEEPASSXC_ATTR_<SECRET>` | `password` | Entry attribute to read |
 | `IMAP_HOST` / `IMAP_PORT` | `imap.gmail.com` / `993` | IMAP (SSL) |
 | `SMTP_HOST` / `SMTP_PORT` | `smtp.gmail.com` / `587` | SMTP (STARTTLS) |
 | `SMTP_USE_SSL` | `false` | Set `true` for implicit TLS on 465 |

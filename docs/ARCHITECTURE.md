@@ -17,9 +17,10 @@ src/mcp_agent_mail/
 ├── contacts.py        ContactBook — JSON store, provenance, fingerprint rules
 ├── archive.py         EmailArchive — append-only JSONL, dedup by uid
 ├── email_client.py    EmailClient + KeyBlockStore — IMAP/SMTP, interception
-├── secret_provider/   SecretProvider seam (M1: env backend)
+├── secret_provider/   SecretProvider seam (env + keepassxc backends)
 │   ├── base.py        Protocol + MissingSecretError
 │   ├── env_provider.py
+│   ├── keepassxc_provider.py  key-file-only vault via keepassxc-cli
 │   ├── registry.py    SECRET_BACKEND selection; roadmap backends error
 │   └── __init__.py
 └── tool_surface/      one module per domain, register(server, ctx)
@@ -29,7 +30,7 @@ src/mcp_agent_mail/
     ├── crypto_tools.py
     ├── archive_tools.py
     └── misc_tools.py
-tests/                 101 tests; seeded fake secrets, mocked transports
+tests/                 187 tests; seeded fake secrets, mocked transports
 ```
 
 ## Object graph
@@ -79,6 +80,19 @@ SMTP login + sendmail
 result: status / gpg_status / encryption_note
 ```
 
+### Resolving secrets (startup)
+
+```
+Config(secret_provider=…)
+   → provider.get("EMAIL_PASSWORD") / ("GPG_PASSPHRASE")
+        keepassxc: keepassxc-cli show -q -a <attr> -k <keyfile> \
+                     --no-password <db> <entry>
+                   exit 0 → stdout → SecretString
+                   exit ≠ 0 → MissingSecretError (recorded, value-free reason)
+   → SecretString into Config          (never a plain str)
+   → require_secrets=True?  missing or provider-failed → ConfigError, no start
+```
+
 ## Security-relevant decisions
 
 | Decision | Where | Why |
@@ -92,7 +106,8 @@ result: status / gpg_status / encryption_note
 | Outbound gate | `email_client.py` | No silent downgrade |
 | Contact key provenance | `contacts.py` | Zero ambiguity about which key, linked when |
 | Archive dedup by uid | `archive.py` | Idempotent reads |
-| Secret provider seam | `secret_provider/` | M1 env, M2 stores, same surface |
+| Secret provider seam | `secret_provider/` | `env` (dev) and `keepassxc` (key-file-only vault) behind one interface; no silent fallback |
+| Provider failures are recorded, not swallowed | `config.py` | `_ensure_required` names the cause in the fatal error; `doctor` reports it without a value |
 
 ## Transport notes
 

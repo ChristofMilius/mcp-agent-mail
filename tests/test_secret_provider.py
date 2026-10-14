@@ -41,6 +41,9 @@ class TestRegistry:
     def test_known_backends_returns_env(self):
         assert "env" in known_backends()
 
+    def test_known_backends_returns_keepassxc(self):
+        assert "keepassxc" in known_backends()
+
     def test_get_provider_default_returns_env(self):
         p = get_provider(None)
         assert isinstance(p, EnvSecretProvider)
@@ -49,13 +52,21 @@ class TestRegistry:
         p = get_provider("env")
         assert isinstance(p, EnvSecretProvider)
 
+    def test_get_provider_keepassxc(self):
+        from mcp_agent_mail.secret_provider.keepassxc_provider import (
+            KeepassXCSecretProvider,
+        )
+
+        p = get_provider("keepassxc")
+        assert isinstance(p, KeepassXCSecretProvider)
+
     def test_unknown_backend_raises_value_error(self):
         with pytest.raises(ValueError, match="unknown secret backend"):
             get_provider("nonexistent_backend_xyz")
 
     def test_roadmap_backend_raises_value_error(self):
         with pytest.raises(ValueError, match="not yet implemented"):
-            get_provider("keepassxc")
+            get_provider("pinentry")
 
     def test_empty_string_defaults_to_env(self):
         p = get_provider("")

@@ -32,7 +32,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from mcp_agent_mail.secret_provider import SecretProvider, get_provider
+from mcp_agent_mail.secret_provider import (
+    MissingSecretError,
+    SecretProvider,
+    get_provider,
+)
 from mcp_agent_mail.secrets import SecretString
 
 # Load .env file if python-dotenv is available (optional but recommended).
@@ -129,6 +133,12 @@ class Config:
             raise ConfigError(str(e)) from e
         self._provider = provider
 
+        # Provider failures are recorded, not raised, so that Config can be
+        # built in diagnostic mode (doctor/setup) and *report* what is wrong.
+        # In server mode (require_secrets=True) _ensure_required() turns any
+        # recorded failure into a fatal ConfigError with the reason included.
+        self._provider_errors: dict[str, str] = {}
+
         self.email_password: SecretString = SecretString("")
         self.gpg_passphrase: SecretString = SecretString("")
 
@@ -153,11 +163,26 @@ class Config:
     # ------------------------------------------------------------------
 
     def _resolve_secret(self, name: str) -> SecretString:
-        """Resolve one secret through the provider. Never falls back."""
-        value = self._provider.get(name)
+        """
+        Resolve one secret through the provider. Never falls back.
+
+        A hard provider failure (backend unreachable, entry absent) is
+        recorded and treated as unresolved; it does not abort construction
+        on its own. In server mode _ensure_required() surfaces it; in
+        diagnostic mode secret_provider_errors() reports it.
+        """
+        try:
+            value = self._provider.get(name)
+        except MissingSecretError as e:
+            self._provider_errors[name] = str(e)
+            return SecretString("")
         if value is None:
             return SecretString("")
         return value
+
+    def secret_provider_errors(self) -> dict[str, str]:
+        """Return {secret_name: reason} for secrets the backend failed on."""
+        return dict(self._provider_errors)
 
     def secret_status(self) -> list[str]:
         """Return human-readable resolution status for each required secret."""
@@ -180,10 +205,14 @@ class Config:
         """Fail fast: abort construction when any required secret is missing."""
         missing = [s for s in self.secret_status() if s.endswith("MISSING")]
         if missing:
+            detail = ""
+            for name, reason in self._provider_errors.items():
+                detail += f"\n  -> {reason}"
             raise ConfigError(
                 "[config] refusing to start — missing required secrets via "
                 f"SECRET_BACKEND={self.secret_backend!r}:\n"
                 + "\n".join("  ! " + m for m in missing)
+                + detail
                 + "\n  Set them in .env (or the selected credential store) "
                   "and restart. There is no fallback default."
             )

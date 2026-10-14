@@ -83,13 +83,30 @@ Reliability first; secrecy is a stricter consequence of the same rule.
   determines the surfaced message, anything else becomes
   `operation failed`.
 
+### 7. Secret backends are fail-closed
+
+- `env`: the two secrets are read from the process environment (populated from
+  `.env` at startup). An absent value aborts startup in server mode.
+- `keepassxc`: the two secrets are read from a dedicated, **key-file-only**
+  KeePassXC database via `keepassxc-cli show`. The child process runs with
+  `stdin=DEVNULL` (it can never consume the server's stdin), a fixed argv
+  (no shell; the value is never an argument), and success is decided by
+  **exit code** — never by parsing locale-dependent output. stdout is wrapped
+  in `SecretString` immediately; stderr is kept out of caller-visible errors.
+  A missing binary, database, key file, or entry aborts startup with a
+  value-free error.
+- No backend falls back to another backend or to a hardcoded default. A
+  recorded backend failure is included verbatim in the fail-fast error so
+  `doctor`/`setup` name the cause without revealing the value.
+
 ## Attack surfaces and mitigations
 
 | Surface | Mitigation |
 |---|---|
 | gpg subprocess | `--batch`, `--no-autostart`, `--pinentry-mode loopback`; passphrase via stdin; GPG_HOME chmod 0o700 |
 | Key import | Structural marker validation in Python before gnupg runs; private-key markers rejected |
-| Secret files `.env` | Documented as plaintext; M2 credential-store backends |
+| Secret files `.env` | Plaintext; use `SECRET_BACKEND=keepassxc` for production (leaves `.env` with no secret material) |
+| KeePassXC key file | Key-file-only database; the key file is the at-rest secret — back it up and keep it off version control. `keepassxc-cli` runs with `stdin=DEVNULL`, fixed argv, exit-code-only success; value captured from stdout into `SecretString`, never logged |
 | Contact book | Identity entries tool-immutable; stale-fingerprint and clear-key pair-match refuse silently in a way that reveals no enumeration |
 | Log files | Rotating, DEBUG-only server-side; do not put on shared volumes |
 | Archive file | Plaintext JSONL by design (the agent's own mail store); point `ARCHIVE_PATH` at an encrypted volume for at-rest encryption |
@@ -101,10 +118,16 @@ Reliability first; secrecy is a stricter consequence of the same rule.
   2000-char body cap non-lossy. Bodies are stored **after** decryption and
   key interception, so keys and ciphertext never land in it. Encrypted
   volume recommended.
-- **`env` backend is not production-ready.** Secrets in `.env` sit in
-  plaintext. M2 adds Windows Credential Manager (DPAPI), KeePassXC,
-  gpg-agent pinentry caching, and SecretService. Same `SecretProvider`
-  interface, no model-visible change.
+- **`env` is the development backend.** Secrets in `.env` sit in plaintext;
+  use it only on a machine whose disk you trust. `keepassxc` is the production
+  backend: the two secrets live in a dedicated, key-file-only KeePassXC
+  database, so `.env` holds no secret material — only the (public) identity
+  values and non-secret paths. The trade-off is a key file at rest that must
+  be backed up (it is the single point of failure), and the secrets still
+  transit the process as `SecretString` before gpg receives the passphrase via
+  loopback pinentry. Windows Credential Manager, gpg-agent pinentry caching,
+  and SecretService remain on the roadmap; all share the same `SecretProvider`
+  interface and cause no model-visible change.
 - **Logs include email addresses and subjects.** Needed for audit; no
   passphrases or key material ever.
 
@@ -119,5 +142,7 @@ Reliability first; secrecy is a stricter consequence of the same rule.
 4. Run with `SECRET_BACKEND=env` only on a machine whose disk you trust.
 5. Keep `data/`, `logs/`, `exported_keys/` out of version control
    (`.gitignore` does this).
-6. For M2: move passphrase & app password into a credential store and switch
-   `SECRET_BACKEND`. The model-facing behavior does not change.
+6. For production, switch to `SECRET_BACKEND=keepassxc` (key-file-only vault),
+   back up the key file, and blank `EMAIL_PASSWORD` / `GPG_PASSPHRASE` in
+   `.env`. The model-facing behavior does not change. Windows Credential
+   Manager, gpg-agent pinentry, and SecretService remain on the roadmap.

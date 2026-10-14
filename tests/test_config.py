@@ -6,6 +6,8 @@ import os
 import pytest
 
 from mcp_agent_mail.config import Config, ConfigError
+from mcp_agent_mail.secret_provider import MissingSecretError
+from mcp_agent_mail.secrets import SecretString
 
 
 class TestConfigFailFast:
@@ -95,13 +97,12 @@ class TestConfigToggles:
 class _FakeProvider:
     name = "fake"
 
-    def get(self, name):
+    def get(self, secret_name: str) -> SecretString | None:
         return None
 
 
 class TestSecretProviderInjection:
     def test_custom_provider_controls_secrets(self, monkeypatch):
-        from mcp_agent_mail.secrets import SecretString
         monkeypatch.delenv("EMAIL_PASSWORD")
         cfg = Config(require_secrets=False, secret_provider=_FakeProvider())
         assert cfg.email_password == SecretString("")
@@ -111,3 +112,31 @@ class TestSecretProviderInjection:
         monkeypatch.setenv("SECRET_BACKEND", "bogus_backend")
         with pytest.raises(ConfigError, match="unknown secret backend"):
             Config(require_secrets=True)
+
+
+class _FailingProvider:
+    """A backend that hard-fails on every secret (e.g. unreachable vault)."""
+
+    name = "failing"
+
+    def get(self, secret_name: str) -> SecretString | None:
+        raise MissingSecretError(f"[failing] cannot resolve {secret_name}")
+
+
+class TestProviderFailureHandling:
+    def test_failure_recorded_in_tolerant_mode(self):
+        cfg = Config(require_secrets=False, secret_provider=_FailingProvider())
+        errors = cfg.secret_provider_errors()
+        assert set(errors) == {"EMAIL_PASSWORD", "GPG_PASSPHRASE"}
+        assert any("MISSING" in s for s in cfg.secret_status())
+
+    def test_failure_included_in_fatal_error(self):
+        with pytest.raises(ConfigError) as excinfo:
+            Config(require_secrets=True, secret_provider=_FailingProvider())
+        message = str(excinfo.value)
+        assert "EMAIL_PASSWORD" in message
+        assert "[failing] cannot resolve EMAIL_PASSWORD" in message
+
+    def test_no_provider_errors_on_success(self):
+        cfg = Config(require_secrets=True)
+        assert cfg.secret_provider_errors() == {}

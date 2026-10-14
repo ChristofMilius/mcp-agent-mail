@@ -1,19 +1,23 @@
 """
 registry.py — secret backend selection
 ======================================
-`SECRET_BACKEND` selects the provider. M1 registers only `env`.
+`SECRET_BACKEND` selects the provider. Implemented today: `env` and
+`keepassxc`.
 
-Backends beyond `env` (Windows Credential Manager, KeePassXC, gpg-agent
-pinentry cache, Linux/WSL SecretService) are planned but not yet
-implemented — selecting one raises a clear error instead of silently
-falling back to the env provider. No silent downgrade, in the same spirit
-as the outbound encryption gate.
+Backends still on the roadmap (Windows Credential Manager, gpg-agent
+pinentry cache, Linux/WSL SecretService) are selected but unimplemented —
+selecting one raises a clear error instead of silently falling back to the
+env provider. No silent downgrade, in the same spirit as the outbound
+encryption gate.
 """
 
 from __future__ import annotations
 
 from mcp_agent_mail.secret_provider.base import SecretProvider
 from mcp_agent_mail.secret_provider.env_provider import EnvSecretProvider
+from mcp_agent_mail.secret_provider.keepassxc_provider import (
+    KeepassXCSecretProvider,
+)
 
 # Default backend when SECRET_BACKEND is unset / empty.
 DEFAULT_SECRET_BACKEND = "env"
@@ -21,13 +25,13 @@ DEFAULT_SECRET_BACKEND = "env"
 # Backends that are implemented and selectable today.
 _IMPLEMENTED: dict[str, type[SecretProvider]] = {
     EnvSecretProvider.name: EnvSecretProvider,
+    KeepassXCSecretProvider.name: KeepassXCSecretProvider,
 }
 
 # Backends on the roadmap (M2) — selected but unimplemented → explicit error.
 _ROADMAP_BACKENDS = frozenset(
     {
         "wincred",      # Windows Credential Manager (DPAPI via `keyring`)
-        "keepassxc",    # KeePassXC database via keepassxc-cli
         "pinentry",     # gpg-agent pinentry cache — tool never holds passphrase
         "secretservice",  # Linux/WSL GNOME Keyring (SecretService)
     }
