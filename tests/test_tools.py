@@ -185,7 +185,7 @@ class TestContactTools:
         agent = {
             "added": "2026-09-13T00:00:00",
             "given_name": "Hermes",
-            "surname": "agent of Chris",
+            "surname": "agent of John",
             "email": "agent@example.com",
             "gpg_key_fingerprint": FPR40,
             "key_source": "keyring_uid_match",
@@ -205,7 +205,7 @@ class TestContactTools:
         agent = {
             "added": "2026-09-13T00:00:00",
             "given_name": "Hermes",
-            "surname": "agent of Chris",
+            "surname": "agent of John",
             "email": "agent@example.com",
             "gpg_key_fingerprint": FPR40,
             "key_source": "keyring_uid_match",
@@ -225,7 +225,7 @@ class TestContactTools:
         agent = {
             "added": "2026-09-13T00:00:00",
             "given_name": "Hermes",
-            "surname": "agent of Chris",
+            "surname": "agent of John",
             "email": "agent@example.com",
             "gpg_key_fingerprint": FPR40,
             "key_source": "keyring_uid_match",

@@ -30,7 +30,7 @@ def _seed_identity_book(path, *, agent_fp=FPR40, owner_fp="00" * 20):
 
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     base = "2026-09-13T00:00:00"
-    owner_name = "Chris Example"
+    owner_name = "John Smith"
 
     def rec(given, surname, email, fp, source):
         return {
@@ -52,7 +52,7 @@ def _seed_identity_book(path, *, agent_fp=FPR40, owner_fp="00" * 20):
             agent_fp, SOURCE_KEYRING_MATCH,
         ),
         owner_name: rec(
-            "Chris", "Example", "owner@example.com", owner_fp, SOURCE_KEYRING_MATCH,
+            "John", "Smith", "owner@example.com", owner_fp, SOURCE_KEYRING_MATCH,
         ),
     }
     Path(path).write_text(json.dumps(data), encoding="utf-8")
@@ -388,7 +388,7 @@ class TestIdentity:
 
     def test_clear_key_protects_owner(self, tmp_project):
         book = make_identity_book(tmp_project)
-        r = book.clear_key("Chris Example", "00" * 20)
+        r = book.clear_key("John Smith", "00" * 20)
         assert r["status"] == "protected"
         assert r["identity"] == "owner"
 
@@ -403,7 +403,7 @@ class TestIdentity:
             book.remove("Hermes the Agent")
         assert ei.value.role == "agent"
         with pytest.raises(IdentityGuardError) as ei:
-            book.remove("Chris Example")
+            book.remove("John Smith")
         assert ei.value.role == "owner"
 
     def test_set_fingerprint_refuses_identity(self, tmp_project):
@@ -425,7 +425,7 @@ class TestIdentity:
             book.add("Rogue", "Agent", "agent@example.com")
         with pytest.raises(IdentityGuardError):
             book.add("Rogue", "Owner", "owner@example.com")
-        assert set(book._data) == {"Hermes the Agent", "Chris Example"}
+        assert set(book._data) == {"Hermes the Agent", "John Smith"}
 
     def test_identity_email_cannot_be_created_by_tool(self, tmp_project):
         # Even a book MISSING the agent entry refuses to create one via add():

@@ -95,8 +95,8 @@ def _seed_identity_book(path, *, extra=None):
         }
 
     data = {
-        "Hermes the Agent": rec("Hermes", "agent of Chris", "agent@example.com", "A" * 40),
-        "Chris Example": rec("Chris", "Example", "owner@example.com", "B" * 40),
+        "Hermes the Agent": rec("Hermes", "agent of John", "agent@example.com", "A" * 40),
+        "John Smith": rec("John", "Smith", "owner@example.com", "B" * 40),
     }
     if extra:
         data.update(extra)
@@ -124,10 +124,10 @@ class TestIdentityValidation:
         path = Path(env["CONTACTS_PATH"])
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({
-            "Chris Example": {
+            "John Smith": {
                 "added": "2026-09-13T00:00:00",
-                "given_name": "Chris",
-                "surname": "Example",
+                "given_name": "John",
+                "surname": "Smith",
                 "email": "owner@example.com",
                 "gpg_key_fingerprint": "B" * 40,
                 "key_source": "keyring_uid_match",
@@ -145,9 +145,9 @@ class TestIdentityValidation:
     def test_duplicate_owner_entry(self, tmp_project):
         root, env = tmp_project
         dup = {
-            "Chris Doppel": {
+            "John Doppel": {
                 "added": "2026-09-13T00:00:00",
-                "given_name": "Chris",
+                "given_name": "John",
                 "surname": "Doppel",
                 "email": "owner@example.com",
                 "gpg_key_fingerprint": "",

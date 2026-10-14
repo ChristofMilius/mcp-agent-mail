@@ -193,7 +193,7 @@ Minimal `data/contacts.json` with both identities provisioned:
   "Hermes": {
     "added": "2026-09-13T00:00:00",
     "given_name": "Hermes",
-    "surname": "agent of Chris",
+    "surname": "agent of John",
     "email": "agent@example.com",
     "gpg_key_fingerprint": "AAAABBBBCCCCDDDDEEEEFFFF0000111122223333",
     "key_source": "keyring_uid_match",
@@ -202,10 +202,10 @@ Minimal `data/contacts.json` with both identities provisioned:
     "notes": "",
     "updated": "2026-09-13T00:00:00"
   },
-  "Chris": {
+  "John Smith": {
     "added": "2026-09-13T00:00:00",
-    "given_name": "Chris",
-    "surname": "Example",
+    "given_name": "John",
+    "surname": "Smith",
     "email": "owner@example.com",
     "gpg_key_fingerprint": "4444555566667777888899990000AAAABBBBCCCC",
     "key_source": "keyring_uid_match",
