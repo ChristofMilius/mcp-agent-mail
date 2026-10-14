@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Standalone MCP email client with GPG cryptography — key material never enters the LLM context window."
 readme = "README.md"
 authors = [
-    { name = "ChristofMilius" }
+    { name = "Christof Milius" }
 ]
 requires-python = ">=3.13"
 dependencies = [
