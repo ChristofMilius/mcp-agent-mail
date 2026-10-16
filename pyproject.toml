@@ -40,9 +40,16 @@ ignore = ["E501"]
 # Point pyright at the project venv. Without this it resolves third-party
 # imports against the system Python and reports every one of them as missing,
 # which buries the findings that matter.
+#
+# pythonVersion is pinned deliberately: with only venvPath/venv, pyright fell
+# back to a host interpreter (3.11) instead of the venv's pyvenv.cfg
+# (version_info = 3.13.15), which produced false syntax findings for
+# constructs that are legal on the project's target (e.g. a backslash inside
+# an f-string expression, allowed from 3.12 on).
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
+pythonVersion = "3.13"
 include = ["src", "tests"]
 
 [tool.pytest.ini_options]

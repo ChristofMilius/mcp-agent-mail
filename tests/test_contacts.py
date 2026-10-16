@@ -70,6 +70,19 @@ def make_identity_book(tmp_project):
     return ContactBook(cfg)
 
 
+def contact(book: ContactBook, key: str) -> dict:
+    """Return a contact, asserting it exists.
+
+    ContactBook.get() is Optional by design, so subscripting its result is a
+    type error; every call site here expects the contact to be present. The
+    tests that expect absence assert `is None` directly and do not come
+    through here.
+    """
+    found = book.get(key)
+    assert found is not None, f"contact not found: {key!r}"
+    return found
+
+
 class TestUidEmail:
     def test_extracts_email_from_named_uid(self):
         assert _uid_email("Alice Example <alice@corp.example>") == "alice@corp.example"
@@ -85,7 +98,7 @@ class TestContactBook:
     def test_add_and_get(self, tmp_project):
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
-        c = book.get("Alice Example")
+        c = contact(book, "Alice Example")
         assert c["name"] == "Alice Example"
         assert c["given_name"] == "Alice"
         assert c["surname"] == "Example"
@@ -96,7 +109,7 @@ class TestContactBook:
         book = make_book(tmp_project)
         r = book.add("Alice", "Example", "alice@example.com")
         assert r["name"] == "Alice Example"
-        assert book.get("alice@example.com")["name"] == "Alice Example"
+        assert contact(book, "alice@example.com")["name"] == "Alice Example"
 
     def test_add_requires_both_names(self, tmp_project):
         book = make_book(tmp_project)
@@ -112,22 +125,22 @@ class TestContactBook:
     def test_get_by_prefix(self, tmp_project):
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
-        assert book.get("Alice")["email"] == "alice@example.com"
+        assert contact(book, "Alice")["email"] == "alice@example.com"
 
     def test_get_by_surname(self, tmp_project):
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
-        assert book.get("Example")["email"] == "alice@example.com"
+        assert contact(book, "Example")["email"] == "alice@example.com"
 
     def test_get_ignores_surrounding_whitespace(self, tmp_project):
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
-        assert book.get("  Alice Example  ")["name"] == "Alice Example"
+        assert contact(book, "  Alice Example  ")["name"] == "Alice Example"
 
     def test_get_collapses_internal_whitespace(self, tmp_project):
         book = make_book(tmp_project)
         book.add("John", "Smith", "john.smith@example.com")
-        assert book.get("John  Smith")["name"] == "John Smith"
+        assert contact(book, "John  Smith")["name"] == "John Smith"
 
     def test_get_surname_survives_after_key_prefix_conflict(self, tmp_project):
         # Surname lookup must not be shadowed by an unrelated key that
@@ -135,20 +148,20 @@ class TestContactBook:
         book = make_book(tmp_project)
         book.add("Miller", "Grange", "miller@example.com")
         book.add("Alice", "Miller", "alice@example.com")
-        assert book.get("Miller")["name"] == "Miller Grange"
+        assert contact(book, "Miller")["name"] == "Miller Grange"
 
     def test_get_by_email(self, tmp_project):
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
-        assert book.get("alice@example.com")["name"] == "Alice Example"
+        assert contact(book, "alice@example.com")["name"] == "Alice Example"
 
     def test_email_change_clears_stale_fingerprint(self, tmp_project):
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@old.example")
         book.set_fingerprint("Alice Example", FPR40)
-        assert book.get("Alice Example")["has_gpg_key"] is True
+        assert contact(book, "Alice Example")["has_gpg_key"] is True
         book.add("Alice", "Example", "alice@new.example")
-        c = book.get("Alice Example")
+        c = contact(book, "Alice Example")
         assert c["has_gpg_key"] is False
         assert c["key_source"] == SOURCE_CLEARED
         assert c["key_cleared_at"]
@@ -169,7 +182,7 @@ class TestContactBook:
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
         book2 = ContactBook(type("Cfg", (), {"contacts_path": env["CONTACTS_PATH"]})())
-        assert book2.get("Alice Example")["email"] == "alice@example.com"
+        assert contact(book2, "Alice Example")["email"] == "alice@example.com"
 
 
 class TestMigration:
@@ -192,7 +205,7 @@ class TestMigration:
         })
         cfg = types.SimpleNamespace(contacts_path=str(contacts))
         book = ContactBook(cfg)
-        c = book.get("SelfMailbox")
+        c = contact(book, "SelfMailbox")
         assert c["given_name"] == "SelfMailbox"
         assert c["surname"] == ""
         assert c["gpg_key_fingerprint"] == FPR40
@@ -213,7 +226,7 @@ class TestMigration:
         })
         cfg = types.SimpleNamespace(contacts_path=str(contacts))
         book = ContactBook(cfg)
-        c = book.get("Jane Miller")
+        c = contact(book, "Jane Miller")
         assert c["given_name"] == "Jane Miller"
         assert c["surname"] == ""
         assert c["gpg_key_fingerprint"] == ""
@@ -237,7 +250,7 @@ class TestSetFingerprint:
         assert r["fingerprint"] == FPR40
         assert r["key_source"] == SOURCE_MANUAL
         assert r["key_linked_at"]
-        assert book.get("Alice Example")["gpg_key_fingerprint"] == FPR40
+        assert contact(book, "Alice Example")["gpg_key_fingerprint"] == FPR40
 
     def test_normalizes_spaces_and_case(self, tmp_project):
         book = make_book(tmp_project)
@@ -263,9 +276,9 @@ class TestSetFingerprint:
         book.add("Alice", "Example", "alice@example.com")
         book.set_fingerprint("Alice Example", FPR40)
         book.clear_key("Alice Example", FPR40)
-        assert book.get("Alice Example")["key_cleared_at"]
+        assert contact(book, "Alice Example")["key_cleared_at"]
         book.set_fingerprint("Alice Example", FPR40)
-        assert book.get("Alice Example")["key_cleared_at"] == ""
+        assert contact(book, "Alice Example")["key_cleared_at"] == ""
 
 
 class _FakeCrypto:
@@ -287,7 +300,7 @@ class TestFindAndLinkKey:
         assert r["status"] == "linked"
         assert r["fingerprint"] == FPR40
         assert r["key_source"] == SOURCE_KEYRING_MATCH
-        assert book.get("Alice Example")["has_gpg_key"] is True
+        assert contact(book, "Alice Example")["has_gpg_key"] is True
 
     def test_no_match_raises(self, tmp_project):
         book = make_book(tmp_project)
@@ -314,13 +327,13 @@ class TestClearKey:
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
         book.set_fingerprint("Alice Example", FPR40)
-        linked_at = book.get("Alice Example")["key_linked_at"]
+        linked_at = contact(book, "Alice Example")["key_linked_at"]
         r = book.clear_key("Alice Example", FPR40)
         assert r["status"] == "cleared"
         assert r["cleared_fingerprint"] == FPR40
         assert r["key_source"] == SOURCE_CLEARED
         assert r["key_cleared_at"]
-        c = book.get("Alice Example")
+        c = contact(book, "Alice Example")
         assert c["has_gpg_key"] is False
         assert c["key_source"] == SOURCE_CLEARED
         # key_linked_at is history and must survive the clear.
@@ -339,13 +352,13 @@ class TestClearKey:
         book = make_book(tmp_project)
         book.add("Alice", "Example", "alice@example.com")
         book.set_fingerprint("Alice Example", FPR40)
-        linked_at = book.get("Alice Example")["key_linked_at"]
+        linked_at = contact(book, "Alice Example")["key_linked_at"]
         wrong = "00" * 20
         r = book.clear_key("Alice Example", wrong)
         assert r["status"] == "no_match"
         assert r["reason"] == f"could not find a matching pair, (Alice Example, {wrong})"
-        assert book.get("Alice Example")["has_gpg_key"] is True
-        assert book.get("Alice Example")["key_linked_at"] == linked_at
+        assert contact(book, "Alice Example")["has_gpg_key"] is True
+        assert contact(book, "Alice Example")["key_linked_at"] == linked_at
 
     def test_no_key_is_no_match_not_error(self, tmp_project):
         book = make_book(tmp_project)
@@ -360,7 +373,7 @@ class TestClearKey:
         book.set_fingerprint("Alice Example", FPR40)
         r = book.clear_key("Alice Example", "AABB")
         assert r["status"] == "no_match"
-        assert book.get("Alice Example")["has_gpg_key"] is True
+        assert contact(book, "Alice Example")["has_gpg_key"] is True
 
     def test_unknown_contact_is_no_match_not_error(self, tmp_project):
         book = make_book(tmp_project)
@@ -375,7 +388,7 @@ class TestClearKey:
         book.set_fingerprint("Alice Example", FPR40)
         r = book.clear_key("Bob Nobody", FPR40)
         assert r["status"] == "no_match"
-        assert book.get("Alice Example")["has_gpg_key"] is True
+        assert contact(book, "Alice Example")["has_gpg_key"] is True
 
 
 class TestIdentity:
@@ -384,7 +397,7 @@ class TestIdentity:
         r = book.clear_key("Hermes the Agent", FPR40)
         assert r["status"] == "protected"
         assert r["identity"] == "agent"
-        assert book.get("Hermes the Agent")["gpg_key_fingerprint"] == FPR40
+        assert contact(book, "Hermes the Agent")["gpg_key_fingerprint"] == FPR40
 
     def test_clear_key_protects_owner(self, tmp_project):
         book = make_identity_book(tmp_project)

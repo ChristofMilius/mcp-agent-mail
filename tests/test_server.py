@@ -4,12 +4,17 @@ from __future__ import annotations
 import json
 import types
 from pathlib import Path
+from typing import cast
 
 import mcp.server.mcpserver
 import pytest
 
+from mcp_agent_mail.archive import EmailArchive
+from mcp_agent_mail.config import Config
 from mcp_agent_mail.contacts import ContactBook
 from mcp_agent_mail.context import AppContext
+from mcp_agent_mail.crypto import GPGCrypto
+from mcp_agent_mail.email_client import EmailClient
 from mcp_agent_mail.logging_setup import setup_logging
 from mcp_agent_mail.server import (
     INSTRUCTIONS,
@@ -29,12 +34,16 @@ def _fake_ctx(tmp_project):
         email_address="agent@example.com",
         secret_backend="env",
     )
+    # The doubles are deliberately inert: this module tests server assembly and
+    # tool registration only, so the tools are never invoked and their
+    # collaborators are never touched. cast() is the narrow, local way to say
+    # "intentionally not a real Config/GPGCrypto/... at this point".
     return AppContext(
-        cfg=cfg,
-        crypto=object(),
-        contacts=object(),
-        email_client=object(),
-        archive=object(),
+        cfg=cast(Config, cfg),
+        crypto=cast(GPGCrypto, object()),
+        contacts=cast(ContactBook, object()),
+        email_client=cast(EmailClient, object()),
+        archive=cast(EmailArchive, object()),
     )
 
 
@@ -47,7 +56,11 @@ class TestCreateServer:
 
     def test_known_tool_names_registered(self, tmp_project):
         server = create_server(_fake_ctx(tmp_project))
-        tool_names = set(server._tool._tools) if hasattr(server, "_tool") else set()
+        # _tool is a private mcpserver internal that may not exist on every
+        # version; getattr keeps the introspection optional rather than
+        # asserting an attribute the public type does not declare.
+        tool = getattr(server, "_tool", None)
+        tool_names = set(getattr(tool, "_tools", None) or {})
         if not tool_names:
             pytest.skip("mcpserver internals not introspectable on this version")
         assert "email_send" in tool_names
@@ -72,7 +85,10 @@ class TestAppContext:
     def test_frozen_dataclass(self, tmp_project):
         ctx = _fake_ctx(tmp_project)
         with pytest.raises(Exception):
-            ctx.cfg = None
+            # Assign by name: the assertion is about the runtime refusal of a
+            # frozen dataclass, which the literal form cannot state without
+            # being rejected statically first.
+            setattr(ctx, "cfg", None)
 
 
 def _seed_identity_book(path, *, extra=None):

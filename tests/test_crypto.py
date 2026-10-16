@@ -79,7 +79,15 @@ class TestValidateKeyBlockStructure:
 
 
 class _Result:
-    """Minimal stand-in for a gnupg result object."""
+    """Minimal stand-in for a gnupg result object.
+
+    Attributes are declared (not just assigned) so the stand-in advertises the
+    same interface the tests rely on; the class is never instantiated in
+    production code.
+    """
+
+    status: str
+    stderr: str
 
 
 class TestSanitizeGpgError:

@@ -250,7 +250,10 @@ class EmailClient:
                 raise RuntimeError(f"Could not open folder '{folder}'.")
 
             criteria = "(UNSEEN)" if unread_only else "ALL"
-            typ, data = conn.uid("search", None, criteria)
+            # imaplib._command skips None args (`if arg is None: continue`), so
+            # None is the no-charset form of UID SEARCH. typeshed spells that
+            # out for IMAP4.search's charset but not for uid()'s generic *args.
+            typ, data = conn.uid("search", None, criteria)  # pyright: ignore[reportArgumentType]
             if typ != "OK":
                 raise RuntimeError("IMAP search failed.")
 
