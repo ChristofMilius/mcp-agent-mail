@@ -41,6 +41,7 @@ def make_ctx(tmp_project, contact_ops=None, seed_json=None):
         gpg_key_id=FPR40,
         gpg_home="",
         secret_backend="env",
+        calendar_dir=str(root / "data" / "calendar"),
     )
     cfg.secret_status = lambda: [
         "EMAIL_ADDRESS: set",
@@ -88,12 +89,12 @@ def make_ctx(tmp_project, contact_ops=None, seed_json=None):
         def read_email(self, uid, folder="INBOX"):
             return {"uid": uid, "folder": folder, "from": "a@x.com", "to": "agent@example.com", "subject": "Hi", "date": "today", "body": "hello", "truncated": False, "gpg_status": "not_encrypted", "attachment_count": 0, "attachments": []}
 
-        def send_email(self, to, subject, body, encrypt=True, sign=True, cc=""):
+        def send_email(self, to, subject, body, encrypt=True, cc=""):
             if encrypt:
                 raise ValueError("Refusing to send encrypted mail: no PGP key on file.")
             raise RuntimeError("no reach" if False else ValueError("Refusing"))
 
-        def reply(self, uid, body, encrypt=True, sign=True, folder="INBOX", reply_all=False):
+        def reply(self, uid, body, encrypt=True, folder="INBOX", reply_all=False):
             return self.read_email(uid, folder)
 
     ctx = types.SimpleNamespace(
@@ -321,11 +322,54 @@ class TestToolAuditing:
         assert any("[tool contact_list] result" in m for m in messages), messages
 
 
+class TestCalendarTools:
+    def test_creates_ics_file(self, tmp_project):
+        server = FakeServer()
+        register_all(server, make_ctx(tmp_project))
+        out = server.tools["calendar_event_create"](
+            summary="GPG key expiry review",
+            start="2026-12-11T09:00:00+01:00",
+        )
+        data = json.loads(out)
+        assert data["status"] == "created"
+        assert data["start"] == "2026-12-11T08:00:00+00:00"
+        assert data["alarm_minutes"] == 15
+        from pathlib import Path
+
+        path = Path(data["path"])
+        assert path.exists()
+        text = path.read_text(encoding="utf-8")
+        assert "DTSTART:20261211T080000Z" in text
+        assert "TRIGGER:-PT15M" in text
+
+    def test_explicit_end_and_no_alarm(self, tmp_project):
+        server = FakeServer()
+        register_all(server, make_ctx(tmp_project))
+        out = server.tools["calendar_event_create"](
+            summary="Short",
+            start="2026-12-11T09:00:00+01:00",
+            end="2026-12-11T09:30:00+01:00",
+            alarm_minutes=0,
+        )
+        data = json.loads(out)
+        assert data["end"] == "2026-12-11T08:30:00+00:00"
+        from pathlib import Path
+
+        text = Path(data["path"]).read_text(encoding="utf-8")
+        assert "VALARM" not in text
+
+    def test_invalid_start_returns_error_json(self, tmp_project):
+        server = FakeServer()
+        register_all(server, make_ctx(tmp_project))
+        out = server.tools["calendar_event_create"](summary="x", start="tomorrow")
+        assert "Error in calendar_event_create" in out
+
+
 class TestServerBuild:
     def test_register_all_exposes_full_toolset(self, tmp_project):
         server = FakeServer()
         register_all(server, make_ctx(tmp_project))
-        assert len(server.tools) == 19
+        assert len(server.tools) == 20
         assert set(server.tools) == {
             "email_check_inbox", "email_read", "email_send", "email_reply",
             "contact_list", "contact_get", "contact_add", "contact_link_key",
@@ -333,5 +377,5 @@ class TestServerBuild:
             "gpg_list_keys", "gpg_encrypt", "gpg_verify",
             "gpg_export_own_pubkey", "gpg_own_status",
             "archive_search", "archive_get",
-            "get_current_datetime",
+            "get_current_datetime", "calendar_event_create",
         }

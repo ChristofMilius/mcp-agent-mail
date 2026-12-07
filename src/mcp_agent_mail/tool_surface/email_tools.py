@@ -60,8 +60,14 @@ def register(server, ctx) -> None:
         gpg_status values: "decrypted" (PGP present and decrypted; gpg_source
         is "inline" or "attachment"), "decrypt_failed" (ciphertext present but
         undecryptable; body is empty and decrypt_failed is True),
-        "not_encrypted" (plaintext, no PGP). When truncated, an archive_notice
-        names the exact uid to pass to archive_get.
+        "not_encrypted" (plaintext, no PGP), "signed_valid" (clear-signed,
+        signature verified against a key in the keyring), "signed_unknown_key"
+        (clear-signed, signer's public key is not in the keyring),
+        "signed_invalid" (clear-signed, signature does not verify),
+        "signature_error" (clear-signed armor incomplete or broken).
+        Clear-signed bodies are always unwrapped, so the body is readable in
+        every signed_* case and decrypt_failed stays False. When truncated, an
+        archive_notice names the exact uid to pass to archive_get.
 
         Args:
             uid: IMAP uid from email_check_inbox.
@@ -79,32 +85,32 @@ def register(server, ctx) -> None:
         subject: str,
         body: str,
         encrypt: bool = True,
-        sign: bool = True,
         cc: str = "",
     ) -> str:
-        """Send an email. Encrypts by default and REFUSES to downgrade silently.
+        """Send an email. Always signed; encrypts by default and REFUSES to downgrade.
 
         If encrypt=True (default) and no PGP key is on file for the recipient,
         the send is refused with an explicit message. To send in the clear you
         must re-issue with encrypt=False — unencrypted is always a deliberate,
-        explicit choice.
+        explicit choice, and even then the body is clear-signed so the
+        recipient can verify who wrote it.
 
         Returns: {status: "sent", to, subject, encrypted, signed, gpg_status,
-        encryption_note}. Outbound gpg_status is "encrypted" when a key was
-        used or "not_encrypted" when sent in the clear.
+        encryption_note}. `signed` is always true because every send is
+        signed. Outbound gpg_status is "encrypted" when a key was used or
+        "not_encrypted" when sent in the clear (the body is still signed).
 
         Args:
             to: Contact name or email address.
             subject: Email subject.
             body: Email body text.
-            encrypt: Encrypt the body to the recipient's PGP key (default true).
-            sign: Sign the message (recorded in the result).
+            encrypt: Encrypt to the recipient's PGP key (default true).
             cc: Optional comma-separated Cc recipients.
         """
         try:
             result = client.send_email(
                 to=to, subject=subject, body=body,
-                encrypt=encrypt, sign=sign, cc=cc,
+                encrypt=encrypt, cc=cc,
             )
             return json.dumps(result, indent=2, ensure_ascii=False)
         except Exception as e:
@@ -115,11 +121,12 @@ def register(server, ctx) -> None:
         uid: str,
         body: str,
         encrypt: bool = True,
-        sign: bool = True,
         folder: str = "INBOX",
         reply_all: bool = False,
     ) -> str:
         """Reply to an email by uid, preserving subject/thread.
+
+        Always signed, like email_send.
 
         Returns: same shape as email_send (status, to, subject, encrypted,
         signed, gpg_status, encryption_note) plus in_reply_to_uid.
@@ -128,13 +135,12 @@ def register(server, ctx) -> None:
             uid: IMAP uid of the message being replied to.
             body: Reply body text.
             encrypt: Encrypt to the original sender's key (default true).
-            sign: Sign the reply.
             folder: Folder containing the original message.
             reply_all: Include other To/Cc recipients.
         """
         try:
             result = client.reply(
-                uid=str(uid), body=body, encrypt=encrypt, sign=sign,
+                uid=str(uid), body=body, encrypt=encrypt,
                 folder=folder, reply_all=reply_all,
             )
             return json.dumps(result, indent=2, ensure_ascii=False)

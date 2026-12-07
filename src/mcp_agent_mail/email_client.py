@@ -16,6 +16,10 @@ Security invariants:
   - Outbound gate: encrypt=True with no recipient fingerprint REFUSES to
     send. There is no silent downgrade to plaintext. The model must
     explicitly re-issue with encrypt=False to send in the clear.
+  - Every outbound message is signed. The encrypted path signs inside the
+    PGP message; the clear path carries an inline clear-signed body. There
+    is no unsigned send path, and the result never claims a signature that
+    was not made.
   - Two-key rule: sender never signs with an email-derived key; the agent
     signs with its own GPG_KEY_ID only.
   - Header/token truncation is truncation-not-stripping: we cap lengths
@@ -210,9 +214,10 @@ class EmailClient:
         """
         Turn an extracted body into its final read/archive form.
 
-        Order matters: decrypt FIRST, then run key interception on the
-        *decrypted* plaintext so public-key blocks living inside an encrypted
-        message are stripped too, then mask Autocrypt keydata. Returns
+        Order matters: unwrap PGP first (decrypt ciphertext or verify and
+        strip a clear signature), then run key interception on the resulting
+        *plaintext* so public-key blocks living inside an encrypted message
+        are stripped too, then mask Autocrypt keydata. Returns
         (plain, key_results, gpg_status, gpg_source, decrypt_failed).
         """
         plain, gpg_status, gpg_source, decrypt_failed = self._decrypt_pgp(plain, msg)
@@ -447,8 +452,12 @@ class EmailClient:
     def _decrypt_pgp(self, plain: str, msg) -> tuple[str, str, str, bool]:
         """
         Return (body, gpg_status, gpg_source, decrypt_failed).
-        Tries the inline body first, then armored PGP-message attachments.
+
+        Tries inline clear-signed text first (verify + unwrap), then inline
+        ciphertext, then armored ciphertext sent as an attachment.
         """
+        if "-----BEGIN PGP SIGNED MESSAGE-----" in plain:
+            return self._verify_clearsigned(plain)
         if "-----BEGIN PGP MESSAGE-----" in plain:
             try:
                 return self.crypto.decrypt(plain), "decrypted", "inline", False
@@ -464,6 +473,32 @@ class EmailClient:
                     return "", "decrypt_failed", "attachment", True
         return plain, "not_encrypted", "", False
 
+    def _verify_clearsigned(self, plain: str) -> tuple[str, str, str, bool]:
+        """
+        Verify an inline clear-signed body and return its readable text.
+
+        A clear-signed message stays readable whether or not the signature
+        checks out, so a bad or unknown signature reports a status and never
+        blanks the body — decrypt_failed stays False in every outcome.
+        """
+        try:
+            result = self.crypto.verify_clearsigned(plain)
+        except Exception as e:
+            # Incomplete armor (truncated quote, mailing-list footer). Keep
+            # the raw body so the text is not lost; the status says why.
+            logger.error("[email] clearsign verify failed: %s", type(e).__name__)
+            return plain, "signature_error", "inline", False
+
+        status = str(result.get("status") or "").lower()
+        if result.get("valid"):
+            gpg_status = "signed_valid"
+        elif "no public key" in status:
+            gpg_status = "signed_unknown_key"
+        else:
+            gpg_status = "signed_invalid"
+        text = result.get("plaintext")
+        return (text if text is not None else plain), gpg_status, "inline", False
+
     # ------------------------------------------------------------------
     # SMTP
     # ------------------------------------------------------------------
@@ -474,15 +509,19 @@ class EmailClient:
         subject: str,
         body: str,
         encrypt: bool = True,
-        sign: bool = True,
         cc: str = "",
     ) -> dict:
         """
-        Send an email.
+        Send an email. Every message is PGP-signed with the agent key.
 
         Outbound gate: encrypt=True with no known recipient fingerprint
         REFUSES to send. To send in the clear the caller must explicitly
         pass encrypt=False — there is no silent downgrade.
+
+        Signing is unconditional: the encrypted path signs inside
+        `crypto.encrypt`, the clear path signs the body itself. There is no
+        way to send unsigned mail, and the result reports what actually
+        happened rather than what was asked for.
         """
         recipient_email = self.contacts.get_email(to) or to
         recipient_email = parseaddr(recipient_email)[1] or recipient_email
@@ -506,6 +545,11 @@ class EmailClient:
             gpg_status = "encrypted"
             encryption_note = f"Body encrypted for {fingerprint[:16]}…"
             logger.info("[email] outbound encrypted for %s", fingerprint[-8:])
+        else:
+            # Clear text still carries proof of origin. A recipient without
+            # PGP reads the text; one with PGP sees a verified signature.
+            body = self.crypto.sign(body)
+            logger.info("[email] outbound clear-signed with agent key")
 
         msg = MIMEMultipart() if cc else MIMEText(body, "plain", "utf-8")
         msg["From"] = formataddr((self.cfg.email_display_name, self.cfg.email_address))
@@ -514,9 +558,6 @@ class EmailClient:
             msg["Cc"] = cc
             msg.attach(MIMEText(body, "plain", "utf-8"))
         msg["Subject"] = subject
-
-        if sign:
-            logger.info("[email] outbound signed with agent key")
 
         raw = msg.as_string()
         recipients = [recipient_email] + ([parseaddr(cc)[1]] if cc else [])
@@ -545,8 +586,8 @@ class EmailClient:
             "status": "sent",
             "to": recipient_email,
             "subject": subject,
-            "encrypted": bool(encrypt and fingerprint),
-            "signed": bool(sign),
+            "encrypted": bool(encrypt),
+            "signed": True,
             "gpg_status": gpg_status,
             "encryption_note": encryption_note,
         }
@@ -556,7 +597,6 @@ class EmailClient:
         uid: str,
         body: str,
         encrypt: bool = True,
-        sign: bool = True,
         folder: str = "INBOX",
         reply_all: bool = False,
     ) -> dict:
@@ -579,7 +619,7 @@ class EmailClient:
             cc = ", ".join(others)
 
         result = self.send_email(
-            to=to, subject=subject, body=body, encrypt=encrypt, sign=sign, cc=cc
+            to=to, subject=subject, body=body, encrypt=encrypt, cc=cc
         )
         result["in_reply_to_uid"] = str(uid)
         return result

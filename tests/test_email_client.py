@@ -435,6 +435,126 @@ class TestOutboundGate:
         assert result["encryption_note"] != ""
 
 
+class _RecordingSMTP:
+    """Captures the raw message instead of sending it."""
+
+    sent: list[str] = []
+
+    def __init__(self, *a, **k):
+        pass
+
+    def starttls(self, context=None):
+        pass
+
+    def login(self, *a):
+        pass
+
+    def sendmail(self, from_addr, to_addrs, msg):
+        type(self).sent.append(msg)
+
+    def quit(self):
+        pass
+
+
+CLEARSIGNED = (
+    "-----BEGIN PGP SIGNED MESSAGE-----\n"
+    "Hash: SHA512\n"
+    "\n"
+    "Hallo Christof\n"
+    "-----BEGIN PGP SIGNATURE-----\n"
+    "\n"
+    "iQIzBAEBCgAdFiEEfake\n"
+    "-----END PGP SIGNATURE-----\n"
+)
+
+
+class TestOutboundSigning:
+    def test_clear_send_is_signed_and_reports_true(self, tmp_project):
+        cfg = make_cfg(tmp_project)
+        signed: list[str] = []
+        crypto = type("C", (), {
+            "sign": lambda self, b: signed.append(b) or f"SIGNED:{b}",
+        })()
+        contacts = type("C", (), {
+            "get_email": lambda self, to: "alice@example.com",
+            "get_fingerprint": lambda self, to: None,
+        })()
+        client = EmailClient(cfg, crypto=crypto, contacts=contacts)
+
+        import smtplib
+        _RecordingSMTP.sent = []
+        orig = smtplib.SMTP
+        try:
+            smtplib.SMTP = _RecordingSMTP
+            result = client.send_email(
+                "alice@example.com", "s", "body text", encrypt=False
+            )
+        finally:
+            smtplib.SMTP = orig
+
+        from email import message_from_string
+
+        wire = message_from_string(_RecordingSMTP.sent[0])
+        payload = wire.get_payload(decode=True)
+        assert isinstance(payload, bytes)  # single-part MIMEText decodes to bytes
+        body_text = payload.decode("utf-8")
+        assert signed == ["body text"]
+        assert "SIGNED:body text" in body_text
+        assert result["signed"] is True
+        assert result["encrypted"] is False
+        assert result["gpg_status"] == "not_encrypted"
+
+
+class TestClearsignInbound:
+    def _client(self, result):
+        crypto = type("C", (), {"verify_clearsigned": lambda self, t: result})()
+        client = EmailClient.__new__(EmailClient)
+        client.crypto = crypto
+        return client
+
+    def test_valid_signature_unwraps_body(self):
+        client = self._client({
+            "valid": True, "fingerprint": FPR40, "username": "x",
+            "timestamp": "", "status": "signature valid",
+            "plaintext": "Hallo Christof",
+        })
+        body, status, source, failed = client._decrypt_pgp(CLEARSIGNED, None)
+        assert body == "Hallo Christof"
+        assert (status, source, failed) == ("signed_valid", "inline", False)
+
+    def test_unknown_signer_is_distinguished_from_bad_signature(self):
+        client = self._client({
+            "valid": False, "fingerprint": "", "username": "",
+            "timestamp": "", "status": "no public key",
+            "plaintext": "Hallo Christof",
+        })
+        body, status, source, failed = client._decrypt_pgp(CLEARSIGNED, None)
+        assert body == "Hallo Christof"
+        assert (status, source, failed) == ("signed_unknown_key", "inline", False)
+
+    def test_bad_signature_keeps_the_text(self):
+        client = self._client({
+            "valid": False, "fingerprint": "", "username": "",
+            "timestamp": "", "status": "signature bad",
+            "plaintext": "Hallo Christof",
+        })
+        body, status, _source, failed = client._decrypt_pgp(CLEARSIGNED, None)
+        assert body == "Hallo Christof"
+        assert status == "signed_invalid"
+        assert failed is False
+
+    def test_broken_armor_returns_raw_body(self):
+        def _boom(self, text):
+            raise ValueError("incomplete")
+
+        crypto = type("C", (), {"verify_clearsigned": _boom})()
+        client = EmailClient.__new__(EmailClient)
+        client.crypto = crypto
+        body, status, source, failed = client._decrypt_pgp(CLEARSIGNED, None)
+        assert body == CLEARSIGNED
+        assert (status, source, failed) == ("signature_error", "inline", False)
+
+
 class TestBodyCapConstant:
     def test_body_cap_defined(self):
         assert BODY_CAP == 2000

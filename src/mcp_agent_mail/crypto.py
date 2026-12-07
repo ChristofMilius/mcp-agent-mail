@@ -257,6 +257,58 @@ def _validate_key_block_structure(key_material: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Clear-signed message handling
+# ---------------------------------------------------------------------------
+
+_CLEARSIGN_BEGIN = "-----BEGIN PGP SIGNED MESSAGE-----"
+_CLEARSIGN_SIG_BEGIN = "-----BEGIN PGP SIGNATURE-----"
+_CLEARSIGN_SIG_END = "-----END PGP SIGNATURE-----"
+
+
+def split_clearsigned(text: str) -> tuple[str, str] | None:
+    """
+    Split an inline clear-signed message into (plaintext, armored block).
+
+    Returns None when the armor is incomplete. A truncated tail is common in
+    mailing-list footers and quoted replies, so callers must be able to tell
+    "not clear-signed" apart from "clear-signed but broken".
+
+    Plaintext is un-dash-escaped per RFC 4880 §7.1: a line beginning with
+    "- " had that prefix added by the signer and gets it removed again.
+    """
+    begin = text.find(_CLEARSIGN_BEGIN)
+    if begin == -1:
+        return None
+    sig = text.find(_CLEARSIGN_SIG_BEGIN, begin)
+    if sig == -1:
+        return None
+    sig_end = text.find(_CLEARSIGN_SIG_END, sig)
+    if sig_end == -1:
+        return None
+
+    # The BEGIN line is followed by armor headers ("Hash: SHA512") and then a
+    # blank line; the signed text starts after that blank line.
+    cursor = text.find("\n", begin)
+    body_start = -1
+    while cursor != -1:
+        nxt = text.find("\n", cursor + 1)
+        if nxt == -1:
+            return None
+        if text[cursor + 1:nxt].strip("\r") == "":
+            body_start = nxt + 1
+            break
+        cursor = nxt
+    if body_start == -1:
+        return None
+
+    plaintext = text[body_start:sig]
+    plaintext = plaintext.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln[2:] if ln.startswith("- ") else ln for ln in plaintext.split("\n")]
+    block = text[begin:sig_end + len(_CLEARSIGN_SIG_END)]
+    return "\n".join(lines).rstrip("\n"), block
+
+
+# ---------------------------------------------------------------------------
 # GPGCrypto
 # ---------------------------------------------------------------------------
 
@@ -282,6 +334,19 @@ class GPGCrypto:
     # Public API
     # -----------------------------------------------------------------------
 
+    @property
+    def _passphrase_arg(self) -> str | None:
+        """
+        Passphrase for python-gnupg, or None when the key is unprotected.
+
+        Never pass "": python-gnupg then adds `--passphrase-fd 0` without
+        writing anything to it, so gpg consumes the first line of the payload
+        as the passphrase and silently drops it from the signed or encrypted
+        result (verified against GnuPG 2.5.24). None tells python-gnupg not
+        to add the option at all.
+        """
+        return self._passphrase.expose_secret() or None
+
     def encrypt(self, plaintext: str, recipient_fingerprint: str) -> str:
         """
         Encrypt plaintext for recipient identified by full 40-char fingerprint.
@@ -292,7 +357,7 @@ class GPGCrypto:
             plaintext,
             recipients=[fp],
             sign=self._key_id,
-            passphrase=self._passphrase.expose_secret(),
+            passphrase=self._passphrase_arg,
             always_trust=True,
         )
         if not result.ok:
@@ -304,7 +369,7 @@ class GPGCrypto:
         """Decrypt ASCII-armored PGP message. Raises RuntimeError on failure."""
         result = self._gpg.decrypt(
             ciphertext,
-            passphrase=self._passphrase.expose_secret(),
+            passphrase=self._passphrase_arg,
             always_trust=True,
         )
         if not result.ok:
@@ -312,17 +377,18 @@ class GPGCrypto:
             raise RuntimeError("Decryption failed. Check server logs.")
         return str(result)
 
-    def sign(self, plaintext: str, clearsign: bool = True) -> str:
+    def sign(self, plaintext: str) -> str:
         """
-        Sign plaintext with the agent key (clear-signed PGP message).
+        Sign plaintext with the agent key — always a clear-signed message.
 
-        The clearsign parameter is accepted for API compatibility and has no
-        effect — python-gnupg always produces a clear-signed message.
+        Clear-signed rather than armored-detached: a recipient whose client
+        does not verify PGP still reads exactly the text that was written,
+        and a verifier can check the signature over that same text.
         """
         result = self._gpg.sign(
             plaintext,
             keyid=self._key_id,
-            passphrase=self._passphrase.expose_secret(),
+            passphrase=self._passphrase_arg,
         )
         if not result.fingerprint:
             _sanitize_gpg_error("sign", result)
@@ -341,6 +407,31 @@ class GPGCrypto:
             "username": result.username or "",
             "timestamp": result.timestamp or "",
             "status": result.status or "",
+        }
+
+    def verify_clearsigned(self, text: str) -> dict:
+        """
+        Verify an inline clear-signed message and return its readable text.
+
+        Returns {valid, fingerprint, username, timestamp, status, plaintext}.
+        `valid` is False for an unknown signer as well as for a bad signature;
+        `status` distinguishes them ("no public key" vs "signature bad").
+
+        Raises ValueError when `text` is not a complete clear-signed message
+        (missing armor) — that is a caller bug, not a verification outcome.
+        """
+        split = split_clearsigned(text)
+        if split is None:
+            raise ValueError("[crypto] Not a complete clear-signed PGP message.")
+        plaintext, block = split
+        result = self._gpg.verify(block)
+        return {
+            "valid": bool(result),
+            "fingerprint": result.fingerprint or "",
+            "username": result.username or "",
+            "timestamp": result.timestamp or "",
+            "status": result.status or "",
+            "plaintext": plaintext,
         }
 
     def import_key(self, key_material: str) -> dict:
@@ -443,4 +534,5 @@ __all__ = [
     "_sanitize_gpg_error",
     "_validate_fingerprint",
     "_validate_key_block_structure",
+    "split_clearsigned",
 ]

@@ -33,6 +33,7 @@ from collections.abc import Callable
 
 from mcp_agent_mail.tool_surface import (
     archive_tools,
+    calendar_tools,
     contacts_tools,
     crypto_tools,
     email_tools,
@@ -148,6 +149,7 @@ def register_all(server, ctx) -> None:
     contacts_tools.register(server, ctx)
     crypto_tools.register(server, ctx)
     archive_tools.register(server, ctx)
+    calendar_tools.register(server, ctx)
 
 
 __all__ = ["register_all"]

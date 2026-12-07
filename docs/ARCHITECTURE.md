@@ -17,6 +17,7 @@ src/mcp_agent_mail/
 ├── contacts.py        ContactBook — JSON store, provenance, fingerprint rules
 ├── archive.py         EmailArchive — append-only JSONL, dedup by uid
 ├── email_client.py    EmailClient + KeyBlockStore — IMAP/SMTP, interception
+├── calendar_ics.py    RFC 5545 VEVENT writer — local .ics, no sync
 ├── secret_provider/   SecretProvider seam (env + keepassxc backends)
 │   ├── base.py        Protocol + MissingSecretError
 │   ├── env_provider.py
@@ -29,8 +30,9 @@ src/mcp_agent_mail/
     ├── contacts_tools.py
     ├── crypto_tools.py
     ├── archive_tools.py
+    ├── calendar_tools.py
     └── misc_tools.py
-tests/                 187 tests; seeded fake secrets, mocked transports
+tests/                 seeded fake secrets, mocked transports
 ```
 
 ## Object graph
@@ -59,6 +61,8 @@ IMAP fetch(RFC822)
    → _extract_body()        plain part(s) + attachment METADATA
    → KeyBlockStore.process()   find PGP public key blocks
         import_key() + link to sender contact + strip block
+   → PGP SIGNED MESSAGE present?  → crypto.verify_clearsigned()
+        verify + strip armor, gpg_status=signed_*
    → PGP MESSAGE present?  → crypto.decrypt()
    → archive.record()       full decrypted+sanitized body (dedup by uid)
    → body capped at 2000   + archive_notice → model
@@ -73,11 +77,11 @@ decryption, and a `decrypt_failed` record stores an empty body.
 ```
 contact resolve → recipient email + fingerprint?
    encrypt=True, no fingerprint  → REFUSE (explicit error)
-   encrypt=True, fingerprint     → crypto.encrypt(body, fp)
-   encrypt=False                 → plaintext, gpg_status=not_encrypted
-sign with agent GPG_KEY_ID       (never the recipient's key)
+   encrypt=True, fingerprint     → crypto.encrypt(body, fp)   (signed inside)
+   encrypt=False                 → crypto.sign(body)          (clear-signed)
+sign with agent GPG_KEY_ID       (never the recipient's key, never optional)
 SMTP login + sendmail
-result: status / gpg_status / encryption_note
+result: status / encrypted / signed=true / gpg_status / encryption_note
 ```
 
 ### Resolving secrets (startup)
@@ -104,6 +108,9 @@ Config(secret_provider=…)
 | Fingerprint validator strips spaces, requires 40 hex | `crypto.py` | Accept gpg output, reject short IDs |
 | KeyBlockStore before model | `email_client.py` | Keys never reach context |
 | Outbound gate | `email_client.py` | No silent downgrade |
+| Unconditional signing | `email_client.py`, `crypto.py` | No unsigned send path; result reports the real signature, not a flag |
+| Clear-signed inbound unwrapped | `crypto.py`, `email_client.py` | Model reads text, not armor; unknown signer stays distinguishable |
+| Calendar files are local only | `calendar_ics.py` | No CalDAV, no attendees, no event data leaves the machine |
 | Contact key provenance | `contacts.py` | Zero ambiguity about which key, linked when |
 | Archive dedup by uid | `archive.py` | Idempotent reads |
 | Secret provider seam | `secret_provider/` | `env` (dev) and `keepassxc` (key-file-only vault) behind one interface; no silent fallback |

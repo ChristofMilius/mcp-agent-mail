@@ -47,6 +47,10 @@ repeating and re-mangling noise it was never going to use.
   is on file for the recipient it **refuses to send**; the model must
   explicitly choose `encrypt=False` to send in the clear. A model that
   guesses wrong silently is worse than one that stops and asks.
+- **Always signed (⚠)** — every outbound message carries the agent key's
+  signature. Encrypted mail is signed inside the PGP envelope; clear mail is
+  sent clear-signed. There is no unsigned send path, and the result reports
+  the signature that was actually made — never a flag the caller passed.
 - **Full fingerprints only** — 16-char key IDs are rejected everywhere
   (Evil32 collision attack).
 - **Secrets are opaque** — `SecretString` wraps passphrase/password; reprs,
@@ -68,6 +72,7 @@ repeating and re-mangling noise it was never going to use.
 | Contacts | `contact_list`, `contact_get`, `contact_add`, `contact_link_key`, `contact_set_fingerprint`, `contact_clear_key`, `contact_remove` |
 | GPG | `gpg_list_keys`, `gpg_encrypt`, `gpg_verify`, `gpg_export_own_pubkey`, `gpg_own_status` |
 | Archive | `archive_search`, `archive_get` |
+| Calendar | `calendar_event_create` (writes a local `.ics`; nothing is mailed or synced) |
 | Utility | `get_current_datetime` |
 
 ## Requirements
@@ -378,6 +383,7 @@ account is needed — tests seed fake secrets and mock the transports.
 | `ARCHIVE_PATH` | `data/archive.emails.jsonl` | JSONL mail archive |
 | `LOGS_DIR` | `logs` | Rotating DEBUG logs (5×5 MB) |
 | `PUBKEY_EXPORT_DIR` | `exported_keys` | Where public keys are exported |
+| `CALENDAR_DIR` | `data/calendar` | Where `calendar_event_create` writes `.ics` files |
 | `GPG_HOME` | *(blank = system default)* | Must be blank or absolute |
 
 ## Documentation

@@ -34,7 +34,8 @@ SERVER_NAME = "mcp-agent-mail"
 
 INSTRUCTIONS = """
 Email + PGP agent mail. Read, send, and reply to encrypted email; manage a
-contact book with GPG key provenance; archive and search read mail.
+contact book with GPG key provenance; archive and search read mail; write
+local .ics calendar events.
 
 Security model:
   - Sending encrypts by default and REFUSES to downgrade to plaintext
@@ -42,10 +43,17 @@ Security model:
     public key (they can email you their PGP public key block — it is
     intercepted and linked automatically) or re-send explicitly with
     encrypt=False.
+  - Every outbound message is signed with the agent key. The encrypted path
+    signs inside the PGP envelope, the clear path sends a clear-signed body,
+    and the result reports the signature that was actually made.
   - Inbound PGP public keys are imported and linked automatically; key
-    blocks never appear in email bodies returned to you.
+    blocks never appear in email bodies returned to you. Clear-signed
+    inbound mail is verified and unwrapped, with gpg_status saying whether
+    the signer was valid, unknown, or invalid.
   - Private keys and passphrases are never exposed by any tool.
   - email_read caps bodies at 2000 chars; retrieve full text via archive_get.
+  - calendar_event_create writes a local .ics file only — nothing is mailed,
+    no calendar is synced, no attendees are recorded.
 """.strip()
 
 

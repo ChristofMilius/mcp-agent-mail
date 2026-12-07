@@ -101,6 +101,9 @@ class Config:
         self.archive_path: str = _resolve_path(
             os.getenv("ARCHIVE_PATH", "data/archive.emails.jsonl")
         )
+        self.calendar_dir: str = _resolve_path(
+            os.getenv("CALENDAR_DIR", "data/calendar")
+        )
 
         # ------------------------------------------------------------------
         # Email — IMAP (receiving)

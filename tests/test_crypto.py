@@ -5,10 +5,13 @@ import pytest
 
 from mcp_agent_mail.crypto import (
     _PUBKEY_MARKER,
+    GPGCrypto,
     _sanitize_gpg_error,
     _validate_fingerprint,
     _validate_key_block_structure,
+    split_clearsigned,
 )
+from mcp_agent_mail.secrets import SecretString
 
 FPR = "AABBCCDDEEFF00112233445566778899AABBCCDD"
 
@@ -119,3 +122,56 @@ class TestSanitizeGpgError:
         r.stderr = ""
         out = _sanitize_gpg_error("sign", r)
         assert "operation failed" in out
+
+
+CLEARSIGNED = (
+    "-----BEGIN PGP SIGNED MESSAGE-----\n"
+    "Hash: SHA512\n"
+    "\n"
+    "line one\n"
+    "line two\n"
+    "-----BEGIN PGP SIGNATURE-----\n"
+    "\n"
+    "iQIzBAEBCgAdFiEEfake\n"
+    "-----END PGP SIGNATURE-----\n"
+)
+
+
+class TestPassphraseArg:
+    def test_empty_passphrase_becomes_none(self):
+        crypto = GPGCrypto.__new__(GPGCrypto)
+        crypto._passphrase = SecretString("")
+        assert crypto._passphrase_arg is None
+
+    def test_real_passphrase_passed_through(self):
+        crypto = GPGCrypto.__new__(GPGCrypto)
+        crypto._passphrase = SecretString("s3cret")
+        assert crypto._passphrase_arg == "s3cret"
+
+
+class TestSplitClearsigned:
+    def test_extracts_plaintext_and_block(self):
+        split = split_clearsigned("preamble\n" + CLEARSIGNED + "trailer")
+        assert split is not None
+        plaintext, block = split
+        assert plaintext == "line one\nline two"
+        assert block.startswith("-----BEGIN PGP SIGNED MESSAGE-----")
+        assert block.endswith("-----END PGP SIGNATURE-----")
+
+    def test_un_dash_escapes_signed_text(self):
+        escaped = CLEARSIGNED.replace("line one", "- -leading dash")
+        split = split_clearsigned(escaped)
+        assert split is not None
+        assert split[0].splitlines()[0] == "-leading dash"
+
+    def test_crlf_input_is_normalised(self):
+        split = split_clearsigned(CLEARSIGNED.replace("\n", "\r\n"))
+        assert split is not None
+        assert split[0] == "line one\nline two"
+
+    def test_missing_signature_returns_none(self):
+        truncated = CLEARSIGNED.split("-----BEGIN PGP SIGNATURE-----")[0]
+        assert split_clearsigned(truncated) is None
+
+    def test_not_clear_signed_returns_none(self):
+        assert split_clearsigned("just text") is None

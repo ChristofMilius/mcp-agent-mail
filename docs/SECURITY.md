@@ -46,6 +46,10 @@ Reliability first; secrecy is a stricter consequence of the same rule.
 - `email_send(encrypt=True)` with no recipient key **refuses to send** with
   an explanatory error. Sending in the clear requires explicit
   `encrypt=False`.
+- Every outbound message is signed with the agent key — the encrypted path
+  signs inside the PGP message, the clear path sends a clear-signed body.
+  There is no unsigned send path, and the result reports the signature that
+  was actually made rather than echoing a caller flag.
 - Missing secrets abort startup. There are no fallback defaults anywhere.
 
 ### 4. Ambiguity is refused, not guessed
