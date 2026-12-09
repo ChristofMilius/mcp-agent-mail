@@ -89,11 +89,15 @@ def register(server, ctx) -> None:
     ) -> str:
         """Send an email. Always signed; encrypts by default and REFUSES to downgrade.
 
-        If encrypt=True (default) and no PGP key is on file for the recipient,
-        the send is refused with an explicit message. To send in the clear you
-        must re-issue with encrypt=False — unencrypted is always a deliberate,
-        explicit choice, and even then the body is clear-signed so the
-        recipient can verify who wrote it.
+        Two hard gates (no silent downgrade, no model-only override):
+        - encrypt=True (default) but no PGP key on file -> REFUSED with an explicit
+          message. Obtain/link the recipient key, or explicitly re-issue with
+          encrypt=False.
+        - encrypt=False but a PGP key IS on file -> REFUSED by a code-level safety
+          lock (ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT in email_client.py). This lock is
+          NOT a tool parameter and cannot be changed by any tool call; changing it
+          requires a human source edit. This is the double safety switch for
+          plaintext to a key-capable recipient.
 
         Returns: {status: "sent", to, subject, encrypted, signed, gpg_status,
         encryption_note}. `signed` is always true because every send is

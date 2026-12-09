@@ -396,8 +396,69 @@ class TestOutboundGate:
             "get_email": lambda self, to: "alice@example.com",
             "get_fingerprint": lambda self, to: None,
         })())
-        with pytest.raises(ValueError, match="[Rr]efusing"):
+        from mcp_agent_mail.errors import ToolRefusal
+
+        with pytest.raises(ToolRefusal, match="[Rr]efusing"):
             client.send_email("alice@example.com", "subj", "body", encrypt=True)
+
+    def test_encrypt_false_to_keyed_recipient_refused_by_code_lock(self, tmp_project, monkeypatch):
+        """encrypt=False is NOT enough when a key is on file: the code-level lock must also open."""
+        import smtplib
+
+        import mcp_agent_mail.email_client as email_client_mod
+        from mcp_agent_mail.errors import ToolRefusal
+
+        cfg = make_cfg(tmp_project)
+        signed: list[str] = []
+        crypto = type("C", (), {
+            "sign": lambda self, b: signed.append(b) or f"SIGNED:{b}",
+            "encrypt": lambda self, b, f: "ENCRYPTED",
+        })()
+        contacts = type("C", (), {
+            "get_email": lambda self, to: "alice@example.com",
+            "get_fingerprint": lambda self, to: FPR40,
+        })()
+        client = EmailClient(cfg, crypto=crypto, contacts=contacts)
+
+        sent: list[str] = []
+
+        class _FakeSMTP:
+            def __init__(self, *a, **k):
+                pass
+
+            def starttls(self, context=None):
+                pass
+
+            def login(self, *a):
+                pass
+
+            def sendmail(self, from_addr, to_addrs, msg):
+                sent.append(msg)
+
+            def quit(self):
+                pass
+
+        monkeypatch.setattr(smtplib, "SMTP", _FakeSMTP)
+
+        # Lock is closed by default: explicit encrypt=False is still refused for a keyed recipient.
+        assert email_client_mod.ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT is False
+        with pytest.raises(ToolRefusal, match="REFUSED: encrypt=False") as exc:
+            client.send_email("alice@example.com", "s", "body", encrypt=False)
+        msg = str(exc.value)
+        assert "valid PGP key is on file" in msg
+        assert "ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT=False" in msg
+        assert "cannot be changed by a tool parameter" in msg
+        assert sent == []    # nothing was sent
+        assert signed == []  # nothing was signed/encrypted
+
+        # Only a source-level change (simulated here by monkeypatching the constant)
+        # allows plaintext to a keyed recipient. A tool parameter cannot do this.
+        monkeypatch.setattr(email_client_mod, "ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT", True)
+        result = client.send_email("alice@example.com", "s", "body", encrypt=False)
+        assert result["encrypted"] is False
+        assert result["signed"] is True
+        assert result["gpg_status"] == "not_encrypted"
+        assert len(sent) == 1
 
     def test_send_returns_explicit_result_on_plain_explicit(self, tmp_project):
         cfg = make_cfg(tmp_project)

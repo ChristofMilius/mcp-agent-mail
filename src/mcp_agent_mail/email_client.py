@@ -49,6 +49,7 @@ from email.mime.text import MIMEText
 from email.utils import formataddr, parseaddr
 
 from mcp_agent_mail.contacts import _uid_email
+from mcp_agent_mail.errors import ToolRefusal
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,15 @@ BODY_CAP = 2000
 # Header fields we read; each is truncated, never dropped.
 _HEADER_CAP = 300
 _MAX_ATTACHMENTS = 20
+
+# HARD SAFETY LOCK (code-level, not a tool parameter).
+# When False (default), the client refuses to send plaintext to a recipient
+# whose PGP fingerprint is on file. This is intentional: a model can pass
+# encrypt=False on a tool call, but it cannot flip this constant without
+# editing source code. To allow plaintext to a key-capable recipient you must
+# (1) pass encrypt=False on the call AND (2) set this to True in source.
+# There is no env/config/tool override by design.
+ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT = False
 
 _PUBKEY_BLOCK_RE = re.compile(
     r"-----BEGIN PGP PUBLIC KEY BLOCK-----.*?-----END PGP PUBLIC KEY BLOCK-----",
@@ -514,14 +524,18 @@ class EmailClient:
         """
         Send an email. Every message is PGP-signed with the agent key.
 
-        Outbound gate: encrypt=True with no known recipient fingerprint
-        REFUSES to send. To send in the clear the caller must explicitly
-        pass encrypt=False — there is no silent downgrade.
+        Outbound gates (defense in depth, no silent downgrade):
+          1. encrypt=True  + no key on file  -> REFUSE. The model must get a key
+             or explicitly re-issue with encrypt=False.
+          2. encrypt=False + key IS on file  -> REFUSE unless the hard-coded
+             ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT lock is also True. The model
+             cannot satisfy this lock via a tool parameter; it requires a source
+             edit. This is the "double safety switch": explicit encrypt=False
+             (per-call) AND the code-level lock (per-deploy).
 
         Signing is unconditional: the encrypted path signs inside
-        `crypto.encrypt`, the clear path signs the body itself. There is no
-        way to send unsigned mail, and the result reports what actually
-        happened rather than what was asked for.
+        crypto.encrypt, the clear path signs the body itself. There is no
+        unsigned send path, and the result reports what actually happened.
         """
         recipient_email = self.contacts.get_email(to) or to
         recipient_email = parseaddr(recipient_email)[1] or recipient_email
@@ -529,23 +543,48 @@ class EmailClient:
             raise ValueError(f"No usable email address for recipient '{to}'.")
 
         fingerprint = self.contacts.get_fingerprint(to)
+        keyed_recipient = bool(fingerprint)
         gpg_status = "not_encrypted"
         encryption_note = ""
 
         if encrypt:
-            if not fingerprint:
-                raise ValueError(
-                    f"Refusing to send encrypted mail: no PGP key on file for "
-                    f"'{recipient_email}'. There is no silent downgrade. Ask the "
-                    f"recipient to send you their public key, or re-issue this send "
-                    f"with encrypt=False to send it in the clear (explicitly, "
-                    f"unencrypted)."
+            # Gate 1: encryption requested but no key -> refuse (never downgrade).
+            if not keyed_recipient:
+                raise ToolRefusal(
+                    f"REFUSED (refusing plaintext downgrade): encrypt=True but no PGP key is on file for "
+                    f"'{recipient_email}'. Plaintext downgrade is not allowed. "
+                    f"Obtain/import the recipient's public key and link it to the "
+                    f"contact, then retry. Only if you intentionally want an "
+                    f"unencrypted message: re-issue with encrypt=False (and note: "
+                    f"if a key IS on file, plaintext is blocked by a code-level "
+                    f"safety lock that cannot be changed via tool call)."
                 )
             body = self.crypto.encrypt(body, fingerprint)
             gpg_status = "encrypted"
-            encryption_note = f"Body encrypted for {fingerprint[:16]}…"
+            encryption_note = f"Body encrypted for {fingerprint[:16]}."
             logger.info("[email] outbound encrypted for %s", fingerprint[-8:])
         else:
+            # Gate 2: plaintext requested but a key exists -> refuse unless the
+            # hard-coded lock is explicitly opened in source.
+            if keyed_recipient and not ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT:
+                raise ToolRefusal(
+                    f"REFUSED: encrypt=False was requested for '{recipient_email}', "
+                    f"but a valid PGP key is on file for this recipient "
+                    f"(fingerprint {fingerprint[:16]}...). Sending plaintext to a "
+                    f"key-capable recipient is blocked by the code-level safety "
+                    f"lock (ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT=False). This lock "
+                    f"cannot be changed by a tool parameter. To proceed you must "
+                    f"either (a) send encrypted (encrypt=True, default) or (b) have "
+                    f"a human deliberately edit the source to set "
+                    f"ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT=True. No silent downgrade."
+                )
+            if keyed_recipient and ALLOW_PLAINTEXT_TO_KEYED_RECIPIENT:
+                logger.warning(
+                    "[email] PLAINTEXT OVERRIDE: sending unencrypted to keyed "
+                    "recipient %s (fingerprint %s) because code-level lock is open",
+                    recipient_email,
+                    fingerprint[-8:],
+                )
             # Clear text still carries proof of origin. A recipient without
             # PGP reads the text; one with PGP sees a verified signature.
             body = self.crypto.sign(body)
